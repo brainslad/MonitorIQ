@@ -228,6 +228,7 @@ Each user is an **Administrator** or **Read-only**:
 Administrators set the role under **Users** (when creating a user, or in the *Role* column). New users are read-only unless an administrator chooses otherwise, and so are LDAP and SSO users created automatically at their first sign-in. Accounts that existed before roles were added stay administrators, and so do accounts created with `monitoriq user set`. There is always at least one administrator: the last one cannot be deleted or made read-only, and nobody can change their own role. A role change signs the user out, so it applies at once. The server checks the role on every request; a read-only user who opens an administration address gets *403 Administrators only*.
 Sessions last 7 days and are stored in the database; cookies are HttpOnly, SameSite=Lax and Secure under HTTPS.
 After 10 failed attempts (password or 2FA code) an IP is blocked for 15 minutes.
+Local passwords must be 8 to 72 characters long; common passwords (such as `password1` or `admin123`), one character repeated and plain runs (`12345678`, `abcdefgh`) are refused. Existing passwords keep working until they are changed.
 
 Everything below is configured under **Settings → Authentication**; secrets (LDAP bind password, OIDC client secret, TOTP keys) are stored encrypted with `MONITORIQ_SECRET_KEY`.
 
