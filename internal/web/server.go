@@ -528,7 +528,8 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, code int, 
 				p.FlashOK = v[0] == '+'
 				p.Flash = v[1:]
 			}
-			http.SetCookie(w, &http.Cookie{Name: flashCookie, Value: "", Path: "/", MaxAge: -1})
+			http.SetCookie(w, &http.Cookie{Name: flashCookie, Value: "", Path: "/",
+				HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookie(r), MaxAge: -1})
 		}
 	}
 	if p.Data == nil {
