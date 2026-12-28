@@ -153,7 +153,8 @@ func (s *Server) passwordLogin(ctx context.Context, st auth.Settings, username, 
 // provision maps an external identity to a MonitorIQ user, creating it when
 // automatic provisioning is enabled.
 func (s *Server) provision(ctx context.Context, id *auth.Identity, autoCreate bool) (*store.User, error) {
-	u, err := s.Store.FindExternalUser(ctx, id.Source, id.ExternalID, id.Username)
+	link := id.Source != store.SourceOIDC || id.CanLink
+	u, err := s.Store.FindExternalUser(ctx, id.Source, id.ExternalID, id.Username, link)
 	if errors.Is(err, store.ErrNotFound) {
 		if !autoCreate {
 			return nil, errNoAccount
@@ -784,6 +785,7 @@ func (s *Server) authFromForm(r *http.Request, old auth.Settings) (auth.Settings
 			Scopes:         f("oidc_scopes"),
 			UsernameClaim:  f("oidc_username_claim"),
 			AllowedDomains: f("oidc_allowed_domains"),
+			TrustEmail:     formBool(r, "oidc_trust_email"),
 			GroupsClaim:    f("oidc_groups_claim"),
 			RequiredGroups: f("oidc_required_groups"),
 			AutoCreate:     formBool(r, "oidc_auto_create"),

@@ -30,6 +30,9 @@ type OIDCConfig struct {
 	Scopes         string `json:"scopes"`
 	UsernameClaim  string `json:"username_claim"`  // preferred_username, email, upn, sub…
 	AllowedDomains string `json:"allowed_domains"` // e-mail domains, comma separated; empty = any
+	// TrustEmail accepts addresses from a provider that does not send
+	// email_verified (ADFS, for example).
+	TrustEmail     bool   `json:"trust_email"`
 	GroupsClaim    string `json:"groups_claim"`
 	RequiredGroups string `json:"required_groups"` // any of these (IDs or names); empty = no check
 	AutoCreate     bool   `json:"auto_create"`
@@ -218,17 +221,56 @@ func claimList(claims map[string]any, name string) []string {
 	return nil
 }
 
-// emailUnverified reports whether the provider says that the user has not
-// proven to own the e-mail address. Providers that do not send the claim
-// (Entra ID, for example) are not affected.
-func emailUnverified(claims map[string]any) bool {
+// emailVerified reads the email_verified claim; sent is false when the
+// provider does not say.
+func emailVerified(claims map[string]any) (verified, sent bool) {
 	switch v := claims["email_verified"].(type) {
 	case bool:
-		return !v
+		return v, true
 	case string: // some providers send it as text
-		return !strings.EqualFold(strings.TrimSpace(v), "true")
+		return strings.EqualFold(strings.TrimSpace(v), "true"), true
 	}
-	return false
+	return false, false
+}
+
+// entraTenant reports whether issuer is one Microsoft Entra ID tenant. Entra
+// does not send email_verified, and its "email" can be any address, but the
+// sign-in name (preferred_username) is under the control of the tenant.
+func entraTenant(issuer string) bool {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	switch u.Host {
+	case "login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn":
+	default:
+		return false
+	}
+	switch tenant, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/"); tenant {
+	case "", "common", "organizations", "consumers", "9188040d-6c67-4c5b-b112-36a304b66dad": // the last one: personal accounts
+		return false
+	}
+	return true
+}
+
+// provenAddress returns the address of the user that can be relied on, or ""
+// when the provider gives no proof that it is theirs.
+func (c *OIDCConfig) provenAddress(issuer string, claims map[string]any) string {
+	verified, sent := emailVerified(claims)
+	email, name := claimString(claims, "email"), claimString(claims, "preferred_username")
+	switch {
+	case sent && !verified:
+		return ""
+	case verified && email != "":
+		return email
+	case entraTenant(issuer) && strings.Contains(name, "@"):
+		return name
+	case c.TrustEmail && email != "":
+		return email
+	case c.TrustEmail && strings.Contains(name, "@"):
+		return name
+	}
+	return ""
 }
 
 func (c *OIDCConfig) identityFromClaims(issuer, subject string, claims map[string]any) (*Identity, error) {
@@ -246,15 +288,16 @@ func (c *OIDCConfig) identityFromClaims(issuer, subject string, claims map[strin
 		return nil, fmt.Errorf("the ID token has no %q claim (check the username claim setting)", c.UsernameClaim)
 	}
 	// An unverified address can be anyone's: it must not open an allowed domain
-	// nor match the username of an existing account.
+	// nor take over an account created beforehand with that address.
+	addr := c.provenAddress(issuer, claims)
+	id.CanLink = !strings.Contains(id.Username, "@") || strings.EqualFold(id.Username, addr)
 	domains := SplitList(c.AllowedDomains)
-	if emailUnverified(claims) && (len(domains) > 0 || c.UsernameClaim == "email") {
+	if verified, sent := emailVerified(claims); sent && !verified && (len(domains) > 0 || c.UsernameClaim == "email") {
 		return nil, fmt.Errorf("%w: the provider reports the e-mail address as not verified", ErrDenied)
 	}
 	if len(domains) > 0 {
-		addr := id.Email
 		if addr == "" {
-			addr = id.Username
+			return nil, fmt.Errorf("%w: the provider does not say whether the e-mail address is verified (see \"Trust e-mail addresses\" in the settings)", ErrDenied)
 		}
 		_, dom, _ := strings.Cut(strings.ToLower(addr), "@")
 		allowed := false
