@@ -469,16 +469,23 @@ func (s *Store) UseTOTPStep(ctx context.Context, id, step int64) bool {
 	return err == nil && tag.RowsAffected() == 1
 }
 
+// ErrTOTPEnabled is returned by EnableTOTP when the user already has 2FA.
+var ErrTOTPEnabled = errors.New("two-factor authentication is already on")
+
 // EnableTOTP stores the encrypted secret, enables 2FA and replaces the
-// recovery codes.
+// recovery codes. It never replaces the 2FA of a user who already has it.
 func (s *Store) EnableTOTP(ctx context.Context, id int64, encSecret string, step int64, recovery []string) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `UPDATE users SET totp_secret=$2, totp_enabled=true, totp_last_step=$3 WHERE id=$1`, id, encSecret, step); err != nil {
+	tag, err := tx.Exec(ctx, `UPDATE users SET totp_secret=$2, totp_enabled=true, totp_last_step=$3 WHERE id=$1 AND NOT totp_enabled`, id, encSecret, step)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrTOTPEnabled
 	}
 	if err := replaceRecovery(ctx, tx, id, recovery); err != nil {
 		return err
@@ -598,10 +605,16 @@ func (s *Store) GetSession(ctx context.Context, token string) (*Session, error) 
 }
 
 // CompleteSession marks a session as fully authenticated (2FA passed) and
-// extends it to ttl.
-func (s *Store) CompleteSession(ctx context.Context, token string, ttl time.Duration) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE sessions SET mfa='', expires_at=$2 WHERE token_hash=$1`, tokenHash(token), time.Now().Add(ttl))
-	return err
+// extends it to ttl. The session gets a new token and a new CSRF token, which
+// are returned: whoever knew the old ones is left without a session.
+func (s *Store) CompleteSession(ctx context.Context, token string, ttl time.Duration) (newToken, csrf string, err error) {
+	newToken, csrf = randomToken(32), randomToken(24)
+	tag, err := s.Pool.Exec(ctx, `UPDATE sessions SET mfa='', expires_at=$2, token_hash=$3, csrf_token=$4 WHERE token_hash=$1`,
+		tokenHash(token), time.Now().Add(ttl), tokenHash(newToken), csrf)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = ErrNotFound
+	}
+	return newToken, csrf, err
 }
 
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
