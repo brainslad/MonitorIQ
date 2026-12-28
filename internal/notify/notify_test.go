@@ -15,6 +15,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"math/big"
 	"net"
 	"net/mail"
@@ -118,6 +119,8 @@ func (f *fakeSMTP) serve(c net.Conn) {
 		case strings.HasPrefix(cmd, "MAIL FROM:"):
 			r.from = strings.Trim(line[10:], "<> ")
 			w("250 ok")
+		case strings.HasPrefix(cmd, "RCPT TO:<BAD"):
+			w("550 no such user")
 		case strings.HasPrefix(cmd, "RCPT TO:"):
 			r.to = append(r.to, strings.Trim(line[8:], "<> "))
 			w("250 ok")
@@ -210,6 +213,23 @@ func TestPlainLocalRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.wait(t)
+}
+
+func TestRefusedRecipient(t *testing.T) {
+	f := startFake(t, false, false)
+	st := baseSettings(f.port(), SecurityNone)
+	err := Send(context.Background(), st, Message{To: []string{"bad@example.com", "ops@example.com"}, Subject: "x", Text: "y"})
+	var refused RefusedError
+	if !errors.As(err, &refused) || len(refused) != 1 || !strings.Contains(err.Error(), "bad@example.com") {
+		t.Fatalf("want one refused recipient, got %v", err)
+	}
+	if r := f.wait(t); len(r.to) != 1 || r.to[0] != "ops@example.com" || r.data == "" {
+		t.Fatalf("the other recipient did not get the message: %+v", r)
+	}
+	err = Send(context.Background(), st, Message{To: []string{"bad@example.com"}, Subject: "x", Text: "y"})
+	if err == nil || errors.As(err, &refused) {
+		t.Fatalf("nobody accepted: want a plain error, got %v", err)
+	}
 }
 
 func TestHeaderInjection(t *testing.T) {

@@ -7,6 +7,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -235,7 +236,10 @@ func (n *Notifier) send(ctx context.Context, st Settings, kind string, msg Messa
 	if lerr := n.Store.LogEmail(context.WithoutCancel(ctx), kind, msg.To, msg.Subject, err); lerr != nil {
 		n.Log.Error("e-mail log", "err", lerr)
 	}
-	if err != nil {
+	var refused RefusedError
+	if errors.As(err, &refused) {
+		n.Log.Warn("e-mail sent, some recipients refused", "kind", kind, "to", strings.Join(msg.To, ","), "err", err)
+	} else if err != nil {
 		n.Log.Error("e-mail not sent", "kind", kind, "to", strings.Join(msg.To, ","), "err", err)
 	} else {
 		n.Log.Info("e-mail sent", "kind", kind, "to", strings.Join(msg.To, ","), "subject", msg.Subject)
@@ -317,7 +321,10 @@ func (n *Notifier) SendDigest(ctx context.Context, st Settings) (int, error) {
 		msg.To = rcpts[k]
 		if err := n.send(ctx, st, KindDigest, msg); err != nil {
 			lastErr = err
-			continue
+			var refused RefusedError
+			if !errors.As(err, &refused) {
+				continue
+			}
 		}
 		sent++
 	}
