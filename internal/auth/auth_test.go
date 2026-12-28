@@ -7,6 +7,7 @@ package auth
 
 import (
 	"encoding/base32"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -182,5 +183,32 @@ func TestClaims(t *testing.T) {
 	c.UsernameClaim = "upn"
 	if _, err := c.identityFromClaims("i", "s", claims); err == nil {
 		t.Fatal("missing username claim accepted")
+	}
+}
+
+func TestUnverifiedEmail(t *testing.T) {
+	for _, tc := range []struct {
+		name, domains, userClaim string
+		verified                 any // nil: claim not sent
+		denied                   bool
+	}{
+		{"domain, not verified", "example.com", "preferred_username", false, true},
+		{"domain, not verified as text", "example.com", "preferred_username", "false", true},
+		{"domain, verified", "example.com", "preferred_username", true, false},
+		{"domain, verified as text", "example.com", "preferred_username", "true", false},
+		{"domain, claim not sent (Entra ID)", "example.com", "preferred_username", nil, false},
+		{"e-mail as username, not verified", "", "email", false, true},
+		{"address not used to decide", "", "preferred_username", false, false},
+	} {
+		c := DefaultSettings().OIDC
+		c.AllowedDomains, c.UsernameClaim = tc.domains, tc.userClaim
+		claims := map[string]any{"preferred_username": "jane", "email": "jane@example.com"}
+		if tc.verified != nil {
+			claims["email_verified"] = tc.verified
+		}
+		_, err := c.identityFromClaims("i", "s", claims)
+		if errors.Is(err, ErrDenied) != tc.denied || (!tc.denied && err != nil) {
+			t.Errorf("%s: err = %v, want denied = %v", tc.name, err, tc.denied)
+		}
 	}
 }
