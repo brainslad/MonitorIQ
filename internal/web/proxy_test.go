@@ -25,6 +25,7 @@ func TestClientIPAndTrustedProxies(t *testing.T) {
 	}{
 		{"no proxy trust", config.Config{}, "10.61.1.101:5000", "203.0.113.7", "https", "10.61.1.101", false},
 		{"trust any proxy (legacy true)", config.Config{TrustProxy: true}, "172.16.5.5:5000", "203.0.113.7", "https", "203.0.113.7", true},
+		{"trust any proxy, forged entry", config.Config{TrustProxy: true}, "127.0.0.1:5000", "198.51.100.1, 203.0.113.7", "", "203.0.113.7", false},
 		{"listed proxy", config.Config{TrustProxy: true, TrustedProxies: proxies}, "10.61.1.101:5000", "203.0.113.7", "https", "203.0.113.7", true},
 		{"direct client forging headers", config.Config{TrustProxy: true, TrustedProxies: proxies}, "172.16.5.5:5000", "198.51.100.1", "https", "172.16.5.5", false},
 		{"forged entry left of the real client", config.Config{TrustProxy: true, TrustedProxies: proxies}, "10.61.1.101:5000", "198.51.100.1, 203.0.113.7", "", "203.0.113.7", false},
