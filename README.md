@@ -237,7 +237,7 @@ Everything below is configured under **Settings → Authentication**; secrets (L
 
 #### Two-factor authentication (2FA)
 
-- Each user turns it on under **My account** (click your username): scan the QR code with Microsoft Authenticator, Google Authenticator, 1Password, Bitwarden, Authy…, type the code and save the 10 **recovery codes** (each works once).
+- Each user turns it on under **My account** (click your username): scan the QR code with Microsoft Authenticator, Google Authenticator, 1Password, Bitwarden, Authy…, type the code and save the 10 **recovery codes** (each works once). Sessions open elsewhere are signed out.
 - **Require 2FA for all local and LDAP users**: users without it must set it up at their next sign-in. SSO users rely on the identity provider's MFA (for Entra ID, use Conditional Access).
 - Codes cannot be reused, and a sign-in waiting for its code can reach nothing else.
 - Lost phone and recovery codes: an administrator clicks **Reset 2FA** on the Users page, or on the server:

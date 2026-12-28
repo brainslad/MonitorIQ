@@ -214,7 +214,8 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token 
 }
 
 // completeSession turns a session that passed 2FA into a full one, under a
-// new token.
+// new token. After setting 2FA up, the other sessions, which never passed it,
+// are signed out.
 func (s *Server) completeSession(w http.ResponseWriter, r *http.Request, sess *store.Session) error {
 	token, csrf, err := s.Store.CompleteSession(r.Context(), tokenFrom(r), sessionTTL)
 	if err != nil {
@@ -222,6 +223,9 @@ func (s *Server) completeSession(w http.ResponseWriter, r *http.Request, sess *s
 	}
 	sess.CSRF = csrf
 	s.setSessionCookie(w, r, token)
+	if sess.MFA == store.MFAEnroll {
+		return s.Store.DeleteOtherSessions(r.Context(), sess.User.ID, token)
+	}
 	return nil
 }
 
@@ -565,6 +569,10 @@ func (s *Server) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.serverError(w, err)
 		return
+	}
+	// The other sessions were opened without 2FA.
+	if err := s.Store.DeleteOtherSessions(r.Context(), u.ID, tokenFrom(r)); err != nil {
+		s.Log.Error("cannot sign out the other sessions", "username", u.Username, "err", err)
 	}
 	s.Log.Info("2FA enabled", "username", u.Username)
 	s.render(w, r, "recovery_codes", "Recovery codes", "account", map[string]any{"Codes": codes, "Next": "/account"})
