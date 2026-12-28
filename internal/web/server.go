@@ -445,46 +445,108 @@ func (s *Server) clientIP(r *http.Request) string {
 
 // ---------------------------------------------------------------- login limiter
 
+// loginLimiter counts failed attempts by key: an IP address or a user.
 type loginLimiter struct {
 	mu       sync.Mutex
-	failures map[string][]time.Time
+	failures map[string][]failure
+	running  map[string]int // checks in progress, by key
+	swept    time.Time
 }
 
-func newLoginLimiter() *loginLimiter { return &loginLimiter{failures: map[string][]time.Time{}} }
+type failure struct {
+	at  time.Time
+	who string // username tried, so that signing in clears only its own failures
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{failures: map[string][]failure{}, running: map[string]int{}}
+}
 
 const (
 	loginWindow   = 15 * time.Minute
 	loginMaxFails = 10
 )
 
-func (l *loginLimiter) blocked(ip string) bool {
+// begin asks to check a password or code. It returns false when any of the
+// keys is blocked; otherwise done must be called when the check is over and
+// its failure, if any, was recorded. Checks in progress count as failures, so
+// sending many at the same time does not get around the limit.
+func (l *loginLimiter) begin(keys ...string) (done func(), ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	cut := time.Now().Add(-loginWindow)
-	list := l.failures[ip][:0]
-	for _, t := range l.failures[ip] {
-		if t.After(cut) {
-			list = append(list, t)
+	now := time.Now()
+	for _, k := range keys {
+		if l.recent(k, now)+l.running[k] >= loginMaxFails {
+			return nil, false
+		}
+	}
+	for _, k := range keys {
+		l.running[k]++
+	}
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, k := range keys {
+			if l.running[k]--; l.running[k] <= 0 {
+				delete(l.running, k)
+			}
+		}
+	}, true
+}
+
+// recent drops the old failures of a key and counts the others.
+func (l *loginLimiter) recent(key string, now time.Time) int {
+	list := l.failures[key][:0]
+	for _, f := range l.failures[key] {
+		if now.Sub(f.at) < loginWindow {
+			list = append(list, f)
 		}
 	}
 	if len(list) == 0 {
-		delete(l.failures, ip)
-		return false
+		delete(l.failures, key)
+		return 0
 	}
-	l.failures[ip] = list
-	return len(list) >= loginMaxFails
+	l.failures[key] = list
+	return len(list)
 }
 
-func (l *loginLimiter) fail(ip string) {
+func (l *loginLimiter) fail(key, who string) {
 	l.mu.Lock()
-	l.failures[ip] = append(l.failures[ip], time.Now())
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if now.Sub(l.swept) > time.Minute { // forget addresses that do not come back
+		for k := range l.failures {
+			l.recent(k, now)
+		}
+		l.swept = now
+	}
+	l.failures[key] = append(l.failures[key], failure{now, limiterName(who)})
 }
 
-func (l *loginLimiter) reset(ip string) {
+// forgive clears the failures of a key for one username.
+func (l *loginLimiter) forgive(key, who string) {
 	l.mu.Lock()
-	delete(l.failures, ip)
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	who = limiterName(who)
+	list := l.failures[key][:0]
+	for _, f := range l.failures[key] {
+		if f.who != who {
+			list = append(list, f)
+		}
+	}
+	if len(list) == 0 {
+		delete(l.failures, key)
+		return
+	}
+	l.failures[key] = list
+}
+
+// limiterName is the username as kept by the limiter: short and lower case.
+func limiterName(who string) string {
+	if len(who) > 64 {
+		who = who[:64]
+	}
+	return strings.Clone(strings.ToLower(who))
 }
 
 // ---------------------------------------------------------------- rendering

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/brainslad/monitoriq/internal/config"
 	"github.com/brainslad/monitoriq/internal/store"
@@ -45,5 +46,58 @@ func TestAccountCheckLimit(t *testing.T) {
 	}
 	if msg := try(other, true); msg != "" {
 		t.Fatalf("another user is blocked too: %q", msg)
+	}
+}
+
+func TestLoginLimiter(t *testing.T) {
+	l := newLoginLimiter()
+	try := func(key string) bool {
+		done, ok := l.begin(key)
+		if ok {
+			done()
+		}
+		return ok
+	}
+	// Signing in as "mallory" clears only the failures of "mallory".
+	for i := 0; i < loginMaxFails-1; i++ {
+		l.fail("ip", "admin")
+	}
+	l.fail("ip", "Mallory")
+	if try("ip") {
+		t.Fatal("not blocked after the limit")
+	}
+	l.forgive("ip", "mallory")
+	if !try("ip") {
+		t.Fatal("own failures not cleared")
+	}
+	l.fail("ip", "admin")
+	l.forgive("ip", "mallory")
+	if try("ip") {
+		t.Fatal("another account cleared the failures of admin")
+	}
+	// Checks in progress count.
+	var dones []func()
+	for i := 0; i < loginMaxFails; i++ {
+		done, ok := l.begin("ip2", "user:1")
+		if !ok {
+			t.Fatalf("check %d refused", i+1)
+		}
+		dones = append(dones, done)
+	}
+	if try("ip2") || try("user:1") {
+		t.Fatal("too many checks at the same time")
+	}
+	for _, d := range dones {
+		d()
+	}
+	if !try("ip2") || !try("user:1") || len(l.running) != 0 {
+		t.Fatal("finished checks still count")
+	}
+	// Old failures of addresses that never come back are forgotten.
+	l.failures["old"] = []failure{{at: time.Now().Add(-loginWindow - time.Second)}}
+	l.swept = time.Time{}
+	l.fail("ip3", "x")
+	if _, ok := l.failures["old"]; ok {
+		t.Fatal("old address kept")
 	}
 }

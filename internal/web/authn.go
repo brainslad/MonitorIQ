@@ -83,19 +83,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid request (cross-site sign-in).", http.StatusForbidden)
 		return
 	}
-	if s.limiter.blocked(ip) {
+	done, ok := s.limiter.begin(ip)
+	if !ok {
 		fail("Too many failed attempts. Please wait 15 minutes.")
 		return
 	}
+	defer done()
 	u, method, err := s.passwordLogin(ctx, st, username, r.PostFormValue("password"))
 	if err != nil {
 		switch {
 		case errors.Is(err, errBadLogin):
-			s.limiter.fail(ip)
+			s.limiter.fail(ip, username)
 			s.Log.Warn("failed login", "username", username, "ip", ip)
 			fail("Invalid username or password.")
 		case errors.Is(err, auth.ErrDenied), errors.Is(err, errNoAccount):
-			s.limiter.fail(ip)
+			s.limiter.fail(ip, username)
 			s.Log.Warn("login denied", "username", username, "ip", ip, "reason", err)
 			fail(capitalize(err.Error()) + ".")
 		case errors.Is(err, store.ErrUsernameTaken):
@@ -106,7 +108,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.limiter.reset(ip)
+	// Only the failures of this username: an account of one's own must not
+	// clear the attempts made on others.
+	s.limiter.forgive(ip, username)
 	s.startSession(w, r, u, method, next, st)
 }
 
@@ -311,15 +315,17 @@ func (s *Server) checkSecondFactor(ctx context.Context, uid int64, code string) 
 // returns the message to show, or "" when the check passed.
 func (s *Server) accountCheck(r *http.Request, u *store.User, what, wrong string, check func() bool) string {
 	ukey := fmt.Sprintf("user:%d", u.ID)
-	if s.limiter.blocked(ukey) {
+	done, ok := s.limiter.begin(ukey)
+	if !ok {
 		return "Too many failed attempts. Please wait 15 minutes."
 	}
+	defer done()
 	if !check() {
-		s.limiter.fail(ukey)
+		s.limiter.fail(ukey, "")
 		s.Log.Warn("failed account check", "check", what, "username", u.Username, "ip", s.clientIP(r))
 		return wrong
 	}
-	s.limiter.reset(ukey)
+	s.limiter.forgive(ukey, "")
 	return ""
 }
 
@@ -360,17 +366,19 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r)
 	next := safeNext(r.PostFormValue("next"))
 	ip, ukey := s.clientIP(r), fmt.Sprintf("user:%d", sess.User.ID)
-	if s.limiter.blocked(ip) || s.limiter.blocked(ukey) {
+	done, ok := s.limiter.begin(ip, ukey)
+	if !ok {
 		s.renderTwoFactor(w, r, http.StatusTooManyRequests, sess, next, "Too many failed attempts. Please wait 15 minutes.", "")
 		return
 	}
+	defer done()
 	code := r.PostFormValue("code")
 	switch sess.MFA {
 	case store.MFAVerify:
 		ok, usedRecovery := s.checkSecondFactor(ctx, sess.User.ID, code)
 		if !ok {
-			s.limiter.fail(ip)
-			s.limiter.fail(ukey)
+			s.limiter.fail(ip, "")
+			s.limiter.fail(ukey, "")
 			s.Log.Warn("failed 2FA", "username", sess.User.Username, "ip", ip)
 			s.renderTwoFactor(w, r, http.StatusUnauthorized, sess, next, "Invalid code. Try again.", "")
 			return
@@ -379,7 +387,7 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 			s.serverError(w, err)
 			return
 		}
-		s.limiter.reset(ukey)
+		s.limiter.forgive(ukey, "")
 		s.Store.TouchLogin(ctx, sess.User.ID)
 		s.Log.Info("login", "username", sess.User.Username, "method", sess.Method+"+totp", "ip", ip)
 		if usedRecovery {
@@ -392,7 +400,7 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 	case store.MFAEnroll:
 		secret, step, ok := s.confirmSetup(sess.User.ID, r.PostFormValue("enc"), code)
 		if !ok {
-			s.limiter.fail(ukey)
+			s.limiter.fail(ukey, "")
 			s.renderTwoFactor(w, r, http.StatusUnauthorized, sess, next, "That code is not valid. Check the time on your phone and try again.", secret)
 			return
 		}
