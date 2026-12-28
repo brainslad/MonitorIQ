@@ -6,6 +6,7 @@
 package web
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -99,5 +100,39 @@ func TestLoginLimiter(t *testing.T) {
 	l.fail("ip3", "x")
 	if _, ok := l.failures["old"]; ok {
 		t.Fatal("old address kept")
+	}
+}
+
+func TestLimitPerUsername(t *testing.T) {
+	l := newLoginLimiter()
+	l.remember("home", "Admin")
+	attempt := func(ip, who string, good bool) bool {
+		keys := l.loginKeys(ip, who)
+		done, ok := l.begin(keys...)
+		if !ok {
+			return false
+		}
+		defer done()
+		if !good {
+			for _, k := range keys {
+				l.fail(k, who)
+			}
+		}
+		return true
+	}
+	// Many addresses, a few attempts each.
+	for i := 0; i < nameMaxFails; i++ {
+		if !attempt(fmt.Sprintf("10.0.0.%d", i), "admin", false) {
+			t.Fatalf("attempt %d refused", i+1)
+		}
+	}
+	if attempt("10.0.1.1", "ADMIN", true) {
+		t.Fatal("no limit for one username from many addresses")
+	}
+	if !attempt("10.0.1.1", "jane", true) {
+		t.Fatal("another username is blocked too")
+	}
+	if !attempt("home", "admin", true) {
+		t.Fatal("the owner is kept out of a known address")
 	}
 }

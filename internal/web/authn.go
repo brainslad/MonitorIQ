@@ -83,7 +83,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid request (cross-site sign-in).", http.StatusForbidden)
 		return
 	}
-	done, ok := s.limiter.begin(ip)
+	keys := s.limiter.loginKeys(ip, username)
+	done, ok := s.limiter.begin(keys...)
 	if !ok {
 		fail("Too many failed attempts. Please wait 15 minutes.")
 		return
@@ -93,11 +94,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, errBadLogin):
-			s.limiter.fail(ip, username)
+			for _, k := range keys {
+				s.limiter.fail(k, username)
+			}
 			s.Log.Warn("failed login", "username", username, "ip", ip)
 			fail("Invalid username or password.")
 		case errors.Is(err, auth.ErrDenied), errors.Is(err, errNoAccount):
-			s.limiter.fail(ip, username)
+			for _, k := range keys {
+				s.limiter.fail(k, username)
+			}
 			s.Log.Warn("login denied", "username", username, "ip", ip, "reason", err)
 			fail(capitalize(err.Error()) + ".")
 		case errors.Is(err, store.ErrUsernameTaken):
@@ -111,6 +116,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// Only the failures of this username: an account of one's own must not
 	// clear the attempts made on others.
 	s.limiter.forgive(ip, username)
+	s.limiter.remember(ip, username)
 	s.startSession(w, r, u, method, next, st)
 }
 
