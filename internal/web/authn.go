@@ -193,8 +193,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.U
 		s.serverError(w, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: s.secureCookie(r), MaxAge: int(sessionTTL.Seconds())})
+	s.setSessionCookie(w, r, token)
 	if mfa == store.MFADone {
 		s.Store.TouchLogin(ctx, u.ID)
 		s.Log.Info("login", "username", u.Username, "method", method, "ip", s.clientIP(r))
@@ -202,6 +201,23 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.U
 		return
 	}
 	http.Redirect(w, r, "/login/2fa?next="+url.QueryEscape(next), http.StatusSeeOther)
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: s.secureCookie(r), MaxAge: int(sessionTTL.Seconds())})
+}
+
+// completeSession turns a session that passed 2FA into a full one, under a
+// new token.
+func (s *Server) completeSession(w http.ResponseWriter, r *http.Request, sess *store.Session) error {
+	token, csrf, err := s.Store.CompleteSession(r.Context(), tokenFrom(r), sessionTTL)
+	if err != nil {
+		return err
+	}
+	sess.CSRF = csrf
+	s.setSessionCookie(w, r, token)
+	return nil
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +375,7 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 			s.renderTwoFactor(w, r, http.StatusUnauthorized, sess, next, "Invalid code. Try again.", "")
 			return
 		}
-		if err := s.Store.CompleteSession(ctx, tokenFrom(r), sessionTTL); err != nil {
+		if err := s.completeSession(w, r, sess); err != nil {
 			s.serverError(w, err)
 			return
 		}
@@ -381,11 +397,17 @@ func (s *Server) handleTwoFactor(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		codes, err := s.enableTOTP(ctx, sess.User.ID, secret, step)
+		if errors.Is(err, store.ErrTOTPEnabled) {
+			// Set up in another session meanwhile: this one must prove it too.
+			_ = s.Store.DeleteSession(ctx, tokenFrom(r))
+			s.flash(w, r, "/login", false, "Two-factor authentication was already set up for this account. Sign in again.")
+			return
+		}
 		if err != nil {
 			s.serverError(w, err)
 			return
 		}
-		if err := s.Store.CompleteSession(ctx, tokenFrom(r), sessionTTL); err != nil {
+		if err := s.completeSession(w, r, sess); err != nil {
 			s.serverError(w, err)
 			return
 		}
@@ -527,6 +549,10 @@ func (s *Server) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	codes, err := s.enableTOTP(r.Context(), u.ID, secret, step)
+	if errors.Is(err, store.ErrTOTPEnabled) {
+		s.flash(w, r, "/account", false, "Two-factor authentication is already on. Turn it off first to set it up again.")
+		return
+	}
 	if err != nil {
 		s.serverError(w, err)
 		return
