@@ -158,7 +158,8 @@ func TestLDAPRejectsEmptyPassword(t *testing.T) {
 
 func TestClaims(t *testing.T) {
 	c := DefaultSettings().OIDC
-	claims := map[string]any{"preferred_username": "jane@example.com", "name": "Jane", "groups": []any{"g-ops", "g-dev"}}
+	claims := map[string]any{"preferred_username": "jane@example.com", "name": "Jane", "groups": []any{"g-ops", "g-dev"},
+		"email": "jane@example.com", "email_verified": true}
 	id, err := c.identityFromClaims("https://idp", "sub1", claims)
 	if err != nil || id.Username != "jane@example.com" || id.Email != "jane@example.com" || id.ExternalID != "https://idp|sub1" {
 		t.Fatal(id, err)
@@ -186,29 +187,40 @@ func TestClaims(t *testing.T) {
 	}
 }
 
-func TestUnverifiedEmail(t *testing.T) {
+func TestProvenEmail(t *testing.T) {
+	const entra = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
 	for _, tc := range []struct {
-		name, domains, userClaim string
-		verified                 any // nil: claim not sent
-		denied                   bool
+		name, issuer, domains, userClaim string
+		trust                            bool
+		claims                           map[string]any
+		denied, link                     bool
 	}{
-		{"domain, not verified", "example.com", "preferred_username", false, true},
-		{"domain, not verified as text", "example.com", "preferred_username", "false", true},
-		{"domain, verified", "example.com", "preferred_username", true, false},
-		{"domain, verified as text", "example.com", "preferred_username", "true", false},
-		{"domain, claim not sent (Entra ID)", "example.com", "preferred_username", nil, false},
-		{"e-mail as username, not verified", "", "email", false, true},
-		{"address not used to decide", "", "preferred_username", false, false},
+		{"verified", "i", "example.com", "email", false, map[string]any{"email_verified": true}, false, true},
+		{"verified as text", "i", "example.com", "email", false, map[string]any{"email_verified": "true"}, false, true},
+		{"not verified", "i", "example.com", "preferred_username", true, map[string]any{"email_verified": false}, true, false},
+		{"not verified as text", "i", "example.com", "preferred_username", false, map[string]any{"email_verified": "false"}, true, false},
+		{"not verified, e-mail as username", "i", "", "email", false, map[string]any{"email_verified": false}, true, false},
+		{"not verified, not used", "i", "", "preferred_username", false, map[string]any{"email_verified": false}, false, true},
+		{"provider does not say", "i", "example.com", "preferred_username", false, nil, true, false},
+		{"provider does not say, trusted", "i", "example.com", "email", true, nil, false, true},
+		{"provider does not say, no domains", "i", "", "email", false, nil, false, false},
+		{"Entra: sign-in name", entra, "corp.example", "preferred_username", false, map[string]any{"preferred_username": "jane@corp.example"}, false, true},
+		{"Entra: e-mail claim is not proof", entra, "example.com", "preferred_username", false, map[string]any{"preferred_username": "jane@other.example"}, true, false},
+		{"Entra: e-mail as username does not link", entra, "", "email", false, map[string]any{"preferred_username": "jane@other.example"}, false, false},
+		{"Entra: any tenant is no proof", "https://login.microsoftonline.com/common/v2.0", "corp.example", "preferred_username", false, map[string]any{"preferred_username": "jane@corp.example"}, true, false},
+		{"username verified through another address", "i", "", "preferred_username", false, map[string]any{"preferred_username": "boss@example.com", "email_verified": true}, false, false},
 	} {
 		c := DefaultSettings().OIDC
-		c.AllowedDomains, c.UsernameClaim = tc.domains, tc.userClaim
+		c.AllowedDomains, c.UsernameClaim, c.TrustEmail = tc.domains, tc.userClaim, tc.trust
 		claims := map[string]any{"preferred_username": "jane", "email": "jane@example.com"}
-		if tc.verified != nil {
-			claims["email_verified"] = tc.verified
+		for k, v := range tc.claims {
+			claims[k] = v
 		}
-		_, err := c.identityFromClaims("i", "s", claims)
+		id, err := c.identityFromClaims(tc.issuer, "s", claims)
 		if errors.Is(err, ErrDenied) != tc.denied || (!tc.denied && err != nil) {
 			t.Errorf("%s: err = %v, want denied = %v", tc.name, err, tc.denied)
+		} else if err == nil && id.CanLink != tc.link {
+			t.Errorf("%s: CanLink = %v, want %v", tc.name, id.CanLink, tc.link)
 		}
 	}
 }

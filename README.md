@@ -271,7 +271,15 @@ Users type their directory login and password in the normal sign-in form. Monito
 3. In MonitorIQ, **Settings → Authentication → Single sign-on**: paste the **Directory (tenant) ID** (fills the issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`), the **Application (client) ID** and the secret. Tick *Show a single sign-on button*.
 4. To limit access to a group: in the app registration, **Token configuration → Add groups claim** (security groups), then put the group's *Object ID* in *Required groups*. Alternatively set *Assignment required* on the Enterprise application and assign users there.
 
-Other providers work the same way with their issuer URL, e.g. `https://accounts.google.com`, `https://<org>.okta.com`, `https://sso.example.com/realms/<realm>` (Keycloak). The username comes from the `preferred_username` claim by default (the UPN for Entra ID); *Allowed e-mail domains* and *Required groups* restrict who may sign in. With allowed domains, or with `email` as the username claim, a user whose e-mail address the provider reports as not verified (`email_verified: false`) is refused. The login uses the authorization code flow with PKCE, state and nonce.
+Other providers work the same way with their issuer URL, e.g. `https://accounts.google.com`, `https://<org>.okta.com`, `https://sso.example.com/realms/<realm>` (Keycloak). The username comes from the `preferred_username` claim by default (the UPN for Entra ID); *Allowed e-mail domains* and *Required groups* restrict who may sign in. The login uses the authorization code flow with PKCE, state and nonce.
+
+*Allowed e-mail domains* only accepts addresses that the provider vouches for:
+
+- Google, Okta, Keycloak and others: the `email` claim, when the provider sends `email_verified: true`.
+- Entra ID (one tenant): the sign-in name (`preferred_username`), because `email` can hold any address there. Guests keep the domain of their own account.
+- Providers that send neither, such as ADFS: tick *Trust e-mail addresses…* if users cannot change their own address.
+
+The same proof is needed the first time an SSO user whose username is an e-mail address signs in to an account that an administrator created beforehand.
 
 *Show only the SSO button* hides the password form; it stays reachable at `/login?local=1`. If a misconfiguration locks you out, run `monitoriq auth local-login on` on the server.
 

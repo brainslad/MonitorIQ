@@ -68,6 +68,8 @@
     <label>Button label<input name="oidc_button_label" value="{{$o.ButtonLabel}}"></label>
     <label>Username claim<input name="oidc_username_claim" value="{{$o.UsernameClaim}}" placeholder="preferred_username"></label>
     <label>Allowed e-mail domains <span class="muted small">(comma separated, optional)</span><input name="oidc_allowed_domains" value="{{$o.AllowedDomains}}" placeholder="example.com"></label>
+    <label class="check"><input type="checkbox" name="oidc_trust_email" value="1" {{if $o.TrustEmail}}checked{{end}}> Trust e-mail addresses from a provider that does not say whether they are verified</label>
+    <p class="muted small">Only for providers such as ADFS where users cannot change their own address. Not needed for Entra ID, Google, Okta or Keycloak.</p>
     <div class="grid3 g2">
       <label>Groups claim<input name="oidc_groups_claim" value="{{$o.GroupsClaim}}"></label>
       <label>Required groups <span class="muted small">(any of, optional)</span><input name="oidc_required_groups" value="{{$o.RequiredGroups}}" placeholder="group object ID or name"></label>

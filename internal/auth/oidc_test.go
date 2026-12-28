@@ -100,7 +100,8 @@ func newFakeIdP(t *testing.T, claims map[string]any) *fakeIdP {
 }
 
 func TestOIDCFlow(t *testing.T) {
-	idp := newFakeIdP(t, map[string]any{"preferred_username": "jane@example.com", "name": "Jane Doe", "groups": []string{"ops"}})
+	idp := newFakeIdP(t, map[string]any{"preferred_username": "jane@example.com", "name": "Jane Doe", "groups": []string{"ops"},
+		"email": "jane@example.com", "email_verified": true})
 	defer idp.Close()
 	cfg := &OIDCConfig{Enabled: true, Issuer: idp.URL, ClientID: "miq", ClientSecret: "s3cret", Scopes: "openid profile email",
 		UsernameClaim: "preferred_username", GroupsClaim: "groups", RequiredGroups: "ops", AllowedDomains: "example.com"}

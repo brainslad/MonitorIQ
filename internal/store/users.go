@@ -238,10 +238,15 @@ func (s *Store) CreateExternalUser(ctx context.Context, source, username, extern
 // FindExternalUser resolves an external identity to a user. It matches the
 // stable external id first and then a pre-registered user (same source and
 // username, no external id yet), which it links to the identity.
-func (s *Store) FindExternalUser(ctx context.Context, source, externalID, username string) (*User, error) {
+//
+// Without link, accounts that were never signed in to are not matched by name.
+func (s *Store) FindExternalUser(ctx context.Context, source, externalID, username string, link bool) (*User, error) {
 	u, err := scanUser(s.Pool.QueryRow(ctx, `SELECT `+userCols+` FROM users u WHERE auth_source=$1 AND external_id=$2`, source, externalID))
 	if err == nil || !errors.Is(err, ErrNotFound) {
 		return u, err
+	}
+	if !link {
+		return nil, ErrNotFound
 	}
 	return scanUser(s.Pool.QueryRow(ctx, `UPDATE users u SET external_id=$3
 		WHERE auth_source=$1 AND lower(username)=lower($2) AND external_id='' RETURNING `+userCols, source, username, externalID))

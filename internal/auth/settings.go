@@ -125,6 +125,9 @@ type Identity struct {
 	Username    string
 	DisplayName string
 	Email       string
+	// CanLink is set for an OIDC identity whose username may be matched with
+	// an account that was created beforehand.
+	CanLink bool
 }
 
 // ErrDenied is returned when credentials are valid but the user is not
