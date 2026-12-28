@@ -203,6 +203,19 @@ func claimList(claims map[string]any, name string) []string {
 	return nil
 }
 
+// emailUnverified reports whether the provider says that the user has not
+// proven to own the e-mail address. Providers that do not send the claim
+// (Entra ID, for example) are not affected.
+func emailUnverified(claims map[string]any) bool {
+	switch v := claims["email_verified"].(type) {
+	case bool:
+		return !v
+	case string: // some providers send it as text
+		return !strings.EqualFold(strings.TrimSpace(v), "true")
+	}
+	return false
+}
+
 func (c *OIDCConfig) identityFromClaims(issuer, subject string, claims map[string]any) (*Identity, error) {
 	id := &Identity{
 		Source:      "oidc",
@@ -217,7 +230,13 @@ func (c *OIDCConfig) identityFromClaims(issuer, subject string, claims map[strin
 	if id.Username == "" {
 		return nil, fmt.Errorf("the ID token has no %q claim (check the username claim setting)", c.UsernameClaim)
 	}
-	if domains := SplitList(c.AllowedDomains); len(domains) > 0 {
+	// An unverified address can be anyone's: it must not open an allowed domain
+	// nor match the username of an existing account.
+	domains := SplitList(c.AllowedDomains)
+	if emailUnverified(claims) && (len(domains) > 0 || c.UsernameClaim == "email") {
+		return nil, fmt.Errorf("%w: the provider reports the e-mail address as not verified", ErrDenied)
+	}
+	if len(domains) > 0 {
 		addr := id.Email
 		if addr == "" {
 			addr = id.Username
