@@ -452,7 +452,9 @@ func (s *Server) clientIP(r *http.Request) string {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			if len(s.Cfg.TrustedProxies) == 0 {
-				return strings.TrimSpace(parts[0])
+				// The last entry is the one our proxy added: the others come
+				// from the client, which can write anything there.
+				return strings.TrimSpace(parts[len(parts)-1])
 			}
 			// With known proxies, the client is the last address that is not
 			// one of them: entries further left can be forged by the client.
