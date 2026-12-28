@@ -288,6 +288,32 @@ func (s *Server) checkSecondFactor(ctx context.Context, uid int64, code string) 
 	return s.Store.UseTOTPStep(ctx, uid, step), false
 }
 
+// accountCheck runs a password or 2FA check asked again of a signed-in user.
+// Failures count against the user together with those of the 2FA sign-in step,
+// so a stolen session cannot be used to guess the code or the password. It
+// returns the message to show, or "" when the check passed.
+func (s *Server) accountCheck(r *http.Request, u *store.User, what, wrong string, check func() bool) string {
+	ukey := fmt.Sprintf("user:%d", u.ID)
+	if s.limiter.blocked(ukey) {
+		return "Too many failed attempts. Please wait 15 minutes."
+	}
+	if !check() {
+		s.limiter.fail(ukey)
+		s.Log.Warn("failed account check", "check", what, "username", u.Username, "ip", s.clientIP(r))
+		return wrong
+	}
+	s.limiter.reset(ukey)
+	return ""
+}
+
+// checkCode is accountCheck for the 2FA code (or recovery code) in the form.
+func (s *Server) checkCode(r *http.Request, u *store.User, wrong string) string {
+	return s.accountCheck(r, u, "2fa", wrong, func() bool {
+		ok, _ := s.checkSecondFactor(r.Context(), u.ID, r.PostFormValue("code"))
+		return ok
+	})
+}
+
 func (s *Server) renderTwoFactor(w http.ResponseWriter, r *http.Request, code int, sess *store.Session, next, flash, secret string) {
 	data := map[string]any{"Next": next, "Who": sess.User.Label(), "Mode": sess.MFA}
 	if sess.MFA == store.MFAEnroll {
@@ -514,8 +540,8 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		s.flash(w, r, "/account", false, "Two-factor authentication is mandatory on this server and cannot be turned off.")
 		return
 	}
-	if ok, _ := s.checkSecondFactor(r.Context(), u.ID, r.PostFormValue("code")); !ok {
-		s.flash(w, r, "/account", false, "Invalid code: two-factor authentication is still on.")
+	if msg := s.checkCode(r, u, "Invalid code: two-factor authentication is still on."); msg != "" {
+		s.flash(w, r, "/account", false, msg)
 		return
 	}
 	if err := s.Store.DisableTOTP(r.Context(), u.ID); err != nil {
@@ -528,8 +554,8 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRecoveryRegenerate(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
-	if ok, _ := s.checkSecondFactor(r.Context(), u.ID, r.PostFormValue("code")); !ok {
-		s.flash(w, r, "/account", false, "Invalid code: the recovery codes were not changed.")
+	if msg := s.checkCode(r, u, "Invalid code: the recovery codes were not changed."); msg != "" {
+		s.flash(w, r, "/account", false, msg)
 		return
 	}
 	codes := auth.NewRecoveryCodes(10)
@@ -546,8 +572,10 @@ func (s *Server) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		s.flash(w, r, "/account", false, "Your password is managed by your directory or identity provider.")
 		return
 	}
-	if !s.Store.CheckPassword(r.Context(), u.ID, r.PostFormValue("current")) {
-		s.flash(w, r, "/account", false, "The current password is incorrect.")
+	if msg := s.accountCheck(r, u, "password", "The current password is incorrect.", func() bool {
+		return s.Store.CheckPassword(r.Context(), u.ID, r.PostFormValue("current"))
+	}); msg != "" {
+		s.flash(w, r, "/account", false, msg)
 		return
 	}
 	if r.PostFormValue("password") != r.PostFormValue("password2") {
