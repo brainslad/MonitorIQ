@@ -37,7 +37,8 @@ type Message struct {
 
 const sendTimeout = 60 * time.Second
 
-// Send delivers a message through the configured SMTP server.
+// Send delivers a message through the configured SMTP server. A RefusedError
+// means that only some of the recipients were refused.
 func Send(ctx context.Context, st Settings, msg Message) error {
 	if st.Host == "" || st.FromAddress == "" {
 		return errors.New("e-mail is not configured: enter the SMTP server and the sender address")
@@ -107,10 +108,15 @@ func Send(ctx context.Context, st Settings, msg Message) error {
 	if err := c.Mail(st.FromAddress); err != nil {
 		return fmt.Errorf("sender %s rejected: %w", st.FromAddress, err)
 	}
+	// One bad address must not stop the message for everybody else.
+	var refused RefusedError
 	for _, to := range msg.To {
 		if err := c.Rcpt(to); err != nil {
-			return fmt.Errorf("recipient %s rejected: %w", to, err)
+			refused = append(refused, fmt.Errorf("recipient %s rejected: %w", to, err))
 		}
+	}
+	if len(refused) == len(msg.To) {
+		return errors.Join(refused...)
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -123,7 +129,18 @@ func Send(ctx context.Context, st Settings, msg Message) error {
 		return fmt.Errorf("the server did not accept the message: %w", err)
 	}
 	_ = c.Quit()
+	if len(refused) > 0 {
+		return refused
+	}
 	return nil
+}
+
+// RefusedError is returned by Send when the message was delivered, but the
+// server refused some of the recipients.
+type RefusedError []error
+
+func (e RefusedError) Error() string {
+	return "sent, but not to everybody: " + strings.ReplaceAll(errors.Join(e...).Error(), "\n", "; ")
 }
 
 func heloName() string {

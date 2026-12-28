@@ -286,6 +286,7 @@ Open **Settings → Email**, enter your SMTP server and sender address, tick *Se
 
 - **What is sent:** an alert when a monitor goes **down** and when it **recovers** (on by default), optionally when it becomes **degraded**, and a daily **certificate digest** listing TLS/HTTPS certificates that expire within N days. Changes within 20 seconds are grouped into one message. *Failures before alerting* on each monitor avoids alerts for a single failed check.
 - **Who gets it:** the addresses under *Send every alert to*, users who ticked *Email me* under **My account** (local users enter their address there; LDAP and SSO users use the address from the directory), and the extra recipients of each monitor. A monitor can also be muted.
+- **Refused addresses:** if the mail server refuses one recipient, the others still get the message and the refusal is shown in the log.
 - **Log:** the last messages and any errors are listed on the same page and in the service log (`journalctl -u monitoriq`).
 - The SMTP password is encrypted in the database with `MONITORIQ_SECRET_KEY`. Usernames and passwords are only sent over STARTTLS or TLS (except to `localhost`).
 
