@@ -28,7 +28,7 @@ func TestSavedSecretStaysWithItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{Box: box}
-	old := notify.Settings{Host: "smtp.example.com", Username: "u", Password: "saved"}
+	old := notify.Settings{Host: "smtp.example.com", Port: 587, Security: "starttls", Username: "u", Password: "saved"}
 	oldEnc := s.sealSecret("saved", "smtp-password", smtpDest(old))
 	for _, c := range []struct {
 		name string
@@ -37,6 +37,9 @@ func TestSavedSecretStaysWithItsServer(t *testing.T) {
 		fail bool
 	}{
 		{"same server", url.Values{"host": {"SMTP.example.com"}, "username": {"u"}}, "saved", false},
+		{"same server, port written", url.Values{"host": {"smtp.example.com"}, "port": {"587"}, "username": {"u"}}, "saved", false},
+		{"other port", url.Values{"host": {"smtp.example.com"}, "port": {"2525"}, "username": {"u"}}, "", true},
+		{"no encryption", url.Values{"host": {"smtp.example.com"}, "port": {"587"}, "security": {"none"}, "username": {"u"}}, "", true},
 		{"other server", url.Values{"host": {"evil.example"}, "username": {"u"}}, "", true},
 		{"other server, sealed value of the first", url.Values{"host": {"evil.example"}, "username": {"u"}, "password_enc": {oldEnc}}, "", true},
 		{"certificate checks off", url.Values{"host": {"smtp.example.com"}, "username": {"u"}, "insecure": {"1"}}, "", true},
@@ -44,6 +47,9 @@ func TestSavedSecretStaysWithItsServer(t *testing.T) {
 		{"other server, removed", url.Values{"host": {"mail.example"}, "username": {"u"}, "clear_password": {"1"}}, "", false},
 		{"other server, no username", url.Values{"host": {"localhost"}}, "", false},
 	} {
+		if c.form.Get("security") == "" {
+			c.form.Set("security", "starttls")
+		}
 		st, err := s.emailFromForm(postForm(c.form), old)
 		if st.Password != c.want || (err != nil) != c.fail {
 			t.Errorf("%s: password %q, err %v", c.name, st.Password, err)
@@ -56,6 +62,10 @@ func TestSavedSecretStaysWithItsServer(t *testing.T) {
 	st, err := s.authFromForm(postForm(same), oldAuth)
 	if err != nil || st.LDAP.BindPassword != "bind" || st.OIDC.ClientSecret != "client" {
 		t.Errorf("same servers: %+v %v", st, err)
+	}
+	path := url.Values{"ldap_url": {"ldaps://dc1"}, "oidc_issuer": {"https://IDP/"}, "ldap_start_tls": {"1"}}
+	if st, err := s.authFromForm(postForm(path), oldAuth); err == nil || st.LDAP.BindPassword != "" {
+		t.Errorf("connection changed: %+v %v", st, err)
 	}
 	other := url.Values{"ldap_url": {"ldaps://evil"}, "oidc_issuer": {"https://evil"}}
 	st, err = s.authFromForm(postForm(other), oldAuth)

@@ -92,6 +92,11 @@ func (s Settings) Encode(box *auth.Box) (string, error) {
 	return string(b), err
 }
 
+// DefaultPort is the usual SMTP port for a kind of connection.
+func DefaultPort(security string) int {
+	return map[string]int{SecurityStartTLS: 587, SecurityTLS: 465, SecurityNone: 25}[security]
+}
+
 // Validate normalises the settings and checks them. The server fields are
 // only required when sending is enabled.
 func (s *Settings) Validate() error {
@@ -106,7 +111,7 @@ func (s *Settings) Validate() error {
 		return errors.New("choose how to connect to the SMTP server")
 	}
 	if s.Port == 0 {
-		s.Port = map[string]int{SecurityStartTLS: 587, SecurityTLS: 465, SecurityNone: 25}[s.Security]
+		s.Port = DefaultPort(s.Security)
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("invalid SMTP port (1-65535)")

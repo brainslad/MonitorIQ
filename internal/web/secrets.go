@@ -18,19 +18,22 @@ import (
 // the server it was typed for. Otherwise an administrator, who cannot read
 // it, could point MonitorIQ at a server of their own and receive it.
 
+// The functions below name a server together with everything that decides who
+// ends up with the secret: port, encryption and certificate checks.
+
 func smtpDest(st notify.Settings) string {
-	return secretDest(st.InsecureSkipVerify, st.Host)
+	port := st.Port
+	if port == 0 {
+		port = notify.DefaultPort(st.Security)
+	}
+	return fmt.Sprintf("smtp %q %d %q insecure=%t", strings.ToLower(st.Host), port, st.Security, st.InsecureSkipVerify)
 }
 
 func ldapDest(c auth.LDAPConfig) string {
-	return secretDest(c.InsecureSkipVerify, c.URL, fmt.Sprint(c.StartTLS))
+	return fmt.Sprintf("ldap %q starttls=%t insecure=%t", c.URL, c.StartTLS, c.InsecureSkipVerify)
 }
 
-func oidcDest(c auth.OIDCConfig) string { return secretDest(false, c.Issuer) }
-
-func secretDest(insecure bool, parts ...string) string {
-	return fmt.Sprintf("%q %t", strings.ToLower(strings.Join(parts, " ")), insecure)
-}
+func oidcDest(c auth.OIDCConfig) string { return fmt.Sprintf("oidc %q", c.Issuer) }
 
 // sealSecret seals a secret that is carried along in a form shown again.
 func (s *Server) sealSecret(secret, kind, dest string) string {
@@ -59,5 +62,5 @@ func (s *Server) formSecret(r *http.Request, f secretField) (string, error) {
 	if f.saved == "" || f.dest == f.savedDest {
 		return f.saved, nil
 	}
-	return "", fmt.Errorf("the server or its certificate check changed: type the %s again", f.label)
+	return "", fmt.Errorf("the server or the way to connect to it changed: type the %s again", f.label)
 }
