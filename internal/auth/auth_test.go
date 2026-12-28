@@ -212,3 +212,21 @@ func TestUnverifiedEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestIssuerNeedsTLS(t *testing.T) {
+	for issuer, ok := range map[string]bool{
+		"https://idp.example.com":         true,
+		"http://localhost:8080/realms/x":  true,
+		"http://127.0.0.1:8080":           true,
+		"http://[::1]:8080":               true,
+		"http://idp.example.com":          false,
+		"http://localhost.example.com":    false,
+		"http://127.0.0.1.example.com":    false,
+		"http://localhost@evil.example/x": false,
+	} {
+		c := OIDCConfig{Issuer: issuer, ClientID: "x", UsernameClaim: "sub"}
+		if err := c.Validate(); (err == nil) != ok {
+			t.Errorf("%s: %v, want accepted = %v", issuer, err, ok)
+		}
+	}
+}

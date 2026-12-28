@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,7 @@ func AzureIssuer(tenant string) string {
 }
 
 func (c *OIDCConfig) Validate() error {
-	if !validURL(c.Issuer, "https") && !strings.HasPrefix(c.Issuer, "http://127.0.0.1") && !strings.HasPrefix(c.Issuer, "http://localhost") {
+	if !validURL(c.Issuer, "https") && !(validURL(c.Issuer, "http") && onThisServer(c.Issuer)) {
 		return errors.New("the issuer must be an https:// URL")
 	}
 	if strings.TrimSpace(c.ClientID) == "" {
@@ -53,6 +54,20 @@ func (c *OIDCConfig) Validate() error {
 		return errors.New("the username claim is required")
 	}
 	return nil
+}
+
+// onThisServer reports whether a URL points to the local machine: the host has
+// to match in full, as http://localhost.example.com is somewhere else.
+func onThisServer(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 func (c *OIDCConfig) Label() string {
