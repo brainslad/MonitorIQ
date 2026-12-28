@@ -460,6 +460,20 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusFound)
 }
 
+// oidcErrorText explains an error sent by the identity provider. The value is
+// part of a link that anybody can write, so only the codes of the standard are
+// shown.
+func oidcErrorText(code string) string {
+	switch code {
+	case "access_denied":
+		return "Sign-in was cancelled or refused by the identity provider."
+	case "invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope", "server_error",
+		"temporarily_unavailable", "interaction_required", "login_required", "account_selection_required", "consent_required":
+		return "The identity provider returned an error: " + code + "."
+	}
+	return "The identity provider returned an error. Contact an administrator."
+}
+
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	st := s.authSettings(ctx)
@@ -472,11 +486,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
 		s.Log.Warn("SSO error from provider", "error", e, "description", q.Get("error_description"))
-		msg := "Sign-in was cancelled or refused by the identity provider."
-		if e != "access_denied" {
-			msg = "The identity provider returned an error: " + e + "."
-		}
-		s.flash(w, r, "/login", false, msg)
+		s.flash(w, r, "/login", false, oidcErrorText(e))
 		return
 	}
 	var flow auth.Flow

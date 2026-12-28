@@ -186,3 +186,12 @@ func TestLimitForms(t *testing.T) {
 		}
 	}
 }
+
+func TestOIDCErrorText(t *testing.T) {
+	if got := oidcErrorText("server_error"); !strings.Contains(got, "server_error") {
+		t.Errorf("known code not shown: %q", got)
+	}
+	if got := oidcErrorText("call 555-0100 to unlock"); strings.Contains(got, "555") {
+		t.Errorf("text of the link shown: %q", got)
+	}
+}
