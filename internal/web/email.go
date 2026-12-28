@@ -27,7 +27,7 @@ func (s *Server) emailSettings(ctx context.Context) notify.Settings {
 func (s *Server) emailFormData(r *http.Request, st notify.Settings, testMsg string, testOK bool) map[string]any {
 	ctx := r.Context()
 	// A password typed in a form that is shown again is carried along sealed.
-	pwEnc, _ := s.Box.Seal(st.Password, "form:smtp-password")
+	pwEnc := s.sealSecret(st.Password, "smtp-password", smtpDest(st))
 	recent, err := s.Store.RecentEmails(ctx, 15)
 	if err != nil {
 		s.Log.Error("e-mail log", "err", err)
@@ -64,8 +64,8 @@ func (s *Server) handleEmailSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // emailFromForm builds settings from the form. An empty password keeps the
-// stored one unless "remove" is ticked.
-func (s *Server) emailFromForm(r *http.Request, old notify.Settings) notify.Settings {
+// stored one, for the same server, unless "remove" is ticked.
+func (s *Server) emailFromForm(r *http.Request, old notify.Settings) (notify.Settings, error) {
 	f := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
 	st := notify.Settings{
 		Enabled:            formBool(r, "enabled"),
@@ -74,7 +74,6 @@ func (s *Server) emailFromForm(r *http.Request, old notify.Settings) notify.Sett
 		Security:           f("security"),
 		InsecureSkipVerify: formBool(r, "insecure"),
 		Username:           f("username"),
-		Password:           r.PostFormValue("password"),
 		FromAddress:        f("from_address"),
 		FromName:           f("from_name"),
 		Recipients:         r.PostFormValue("recipients"),
@@ -86,21 +85,21 @@ func (s *Server) emailFromForm(r *http.Request, old notify.Settings) notify.Sett
 		CertDays:           formInt(r, "cert_days", 21),
 		DigestHour:         formInt(r, "digest_hour", 8),
 	}
-	if st.Password == "" && !formBool(r, "clear_password") {
-		st.Password = old.Password
-		if v, err := s.Box.Open(r.PostFormValue("password_enc"), "form:smtp-password"); err == nil && v != "" {
-			st.Password = v
-		}
-	}
 	if st.Username == "" {
-		st.Password = ""
+		return st, nil
 	}
-	return st
+	var err error
+	st.Password, err = s.formSecret(r, secretField{field: "password", clear: "clear_password", kind: "smtp-password", label: "SMTP password",
+		dest: smtpDest(st), saved: old.Password, savedDest: smtpDest(old)})
+	return st, err
 }
 
 func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request) {
-	st := s.emailFromForm(r, s.emailSettings(r.Context()))
-	if err := st.Validate(); err != nil {
+	st, err := s.emailFromForm(r, s.emailSettings(r.Context()))
+	if err == nil {
+		err = st.Validate()
+	}
+	if err != nil {
 		s.renderStatus(w, r, http.StatusUnprocessableEntity, "email_settings", &page{Title: "Email", Active: "settings",
 			Flash: err.Error(), Data: s.emailFormData(r, st, "", false)})
 		return
@@ -124,11 +123,13 @@ func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request)
 
 // handleEmailTest sends a test message with the values in the form, without saving them.
 func (s *Server) handleEmailTest(w http.ResponseWriter, r *http.Request) {
-	st := s.emailFromForm(r, s.emailSettings(r.Context()))
-	enabled := st.Enabled
-	st.Enabled = true // validate the server fields even if sending is still off
-	err := st.Validate()
-	st.Enabled = enabled
+	st, err := s.emailFromForm(r, s.emailSettings(r.Context()))
+	if err == nil {
+		enabled := st.Enabled
+		st.Enabled = true // validate the server fields even if sending is still off
+		err = st.Validate()
+		st.Enabled = enabled
+	}
 	if err == nil {
 		err = s.Notifier.SendTest(r.Context(), st, r.PostFormValue("test_to"), userFrom(r).Username)
 	}

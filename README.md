@@ -231,6 +231,8 @@ After 10 failed attempts (password or 2FA code) an IP is blocked for 15 minutes.
 Local passwords must be 8 to 72 characters long; common passwords (such as `password1` or `admin123`), one character repeated and plain runs (`12345678`, `abcdefgh`) are refused. Existing passwords keep working until they are changed.
 `GET /healthz` is public for load balancers and monitors: it answers `{"status":"ok"}` (or 503) and does not show the version or database errors, which go to the log.
 
+A saved LDAP password, OIDC client secret or SMTP password is only sent to the server it was typed for: changing the server address or turning certificate checks off asks for it again.
+
 Everything below is configured under **Settings → Authentication**; secrets (LDAP bind password, OIDC client secret, TOTP keys) are stored encrypted with `MONITORIQ_SECRET_KEY`.
 
 #### Two-factor authentication (2FA)

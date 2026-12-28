@@ -733,8 +733,8 @@ func (s *Server) handleUserReset2FA(w http.ResponseWriter, r *http.Request) {
 func (s *Server) authFormData(r *http.Request, st auth.Settings, testMsg string, testOK bool) map[string]any {
 	// Secrets typed in a form that is shown again (after a test or a
 	// validation error) are carried along sealed, never echoed in clear.
-	bindEnc, _ := s.Box.Seal(st.LDAP.BindPassword, "form:ldap-bind")
-	secretEnc, _ := s.Box.Seal(st.OIDC.ClientSecret, "form:oidc-client")
+	bindEnc := s.sealSecret(st.LDAP.BindPassword, "ldap-bind", ldapDest(st.LDAP))
+	secretEnc := s.sealSecret(st.OIDC.ClientSecret, "oidc-client", oidcDest(st.OIDC))
 	return map[string]any{
 		"BindEnc":        bindEnc,
 		"SecretEnc":      secretEnc,
@@ -756,8 +756,8 @@ func (s *Server) handleAuthSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // authFromForm builds settings from the form. Empty secret fields keep the
-// stored value unless the matching "clear" box is ticked.
-func (s *Server) authFromForm(r *http.Request, old auth.Settings) auth.Settings {
+// stored value, for the same server, unless the matching "clear" box is ticked.
+func (s *Server) authFromForm(r *http.Request, old auth.Settings) (auth.Settings, error) {
 	f := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
 	st := auth.Settings{
 		Require2FA: formBool(r, "require_2fa"),
@@ -767,7 +767,6 @@ func (s *Server) authFromForm(r *http.Request, old auth.Settings) auth.Settings 
 			StartTLS:           formBool(r, "ldap_start_tls"),
 			InsecureSkipVerify: formBool(r, "ldap_insecure"),
 			BindDN:             f("ldap_bind_dn"),
-			BindPassword:       r.PostFormValue("ldap_bind_password"),
 			BaseDN:             f("ldap_base_dn"),
 			UserFilter:         f("ldap_user_filter"),
 			UsernameAttr:       f("ldap_username_attr"),
@@ -782,7 +781,6 @@ func (s *Server) authFromForm(r *http.Request, old auth.Settings) auth.Settings 
 			ButtonLabel:    f("oidc_button_label"),
 			Issuer:         strings.TrimRight(f("oidc_issuer"), "/"),
 			ClientID:       f("oidc_client_id"),
-			ClientSecret:   strings.TrimSpace(r.PostFormValue("oidc_client_secret")),
 			Scopes:         f("oidc_scopes"),
 			UsernameClaim:  f("oidc_username_claim"),
 			AllowedDomains: f("oidc_allowed_domains"),
@@ -792,28 +790,25 @@ func (s *Server) authFromForm(r *http.Request, old auth.Settings) auth.Settings 
 			HideLocalLogin: formBool(r, "oidc_hide_local"),
 		},
 	}
-	if st.LDAP.BindPassword == "" && !formBool(r, "ldap_clear_password") {
-		st.LDAP.BindPassword = old.LDAP.BindPassword
-		if v, err := s.Box.Open(r.PostFormValue("ldap_bind_password_enc"), "form:ldap-bind"); err == nil && v != "" {
-			st.LDAP.BindPassword = v
-		}
-	}
-	if st.OIDC.ClientSecret == "" && !formBool(r, "oidc_clear_secret") {
-		st.OIDC.ClientSecret = old.OIDC.ClientSecret
-		if v, err := s.Box.Open(r.PostFormValue("oidc_client_secret_enc"), "form:oidc-client"); err == nil && v != "" {
-			st.OIDC.ClientSecret = v
-		}
-	}
 	if tenant := f("oidc_azure_tenant"); tenant != "" && st.OIDC.Issuer == "" {
 		st.OIDC.Issuer = auth.AzureIssuer(tenant)
 	}
-	return st
+	var errLDAP, errOIDC error
+	st.LDAP.BindPassword, errLDAP = s.formSecret(r, secretField{field: "ldap_bind_password", clear: "ldap_clear_password", kind: "ldap-bind",
+		label: "LDAP password", dest: ldapDest(st.LDAP), saved: old.LDAP.BindPassword, savedDest: ldapDest(old.LDAP)})
+	st.OIDC.ClientSecret, errOIDC = s.formSecret(r, secretField{field: "oidc_client_secret", clear: "oidc_clear_secret", kind: "oidc-client",
+		label: "OIDC client secret", dest: oidcDest(st.OIDC), saved: old.OIDC.ClientSecret, savedDest: oidcDest(old.OIDC)})
+	st.OIDC.ClientSecret = strings.TrimSpace(st.OIDC.ClientSecret)
+	return st, errors.Join(errLDAP, errOIDC)
 }
 
 func (s *Server) handleAuthSettingsSave(w http.ResponseWriter, r *http.Request) {
 	old := s.authSettings(r.Context())
-	st := s.authFromForm(r, old)
-	if err := st.Validate(); err != nil {
+	st, err := s.authFromForm(r, old)
+	if err == nil {
+		err = st.Validate()
+	}
+	if err != nil {
 		s.renderStatus(w, r, http.StatusUnprocessableEntity, "auth_settings", &page{Title: "Authentication", Active: "settings",
 			Flash: err.Error(), Data: s.authFormData(r, st, "", false)})
 		return
@@ -837,8 +832,11 @@ func (s *Server) handleAuthSettingsSave(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleLDAPTest(w http.ResponseWriter, r *http.Request) {
-	st := s.authFromForm(r, s.authSettings(r.Context()))
-	msg, err := st.LDAP.Test(r.PostFormValue("ldap_test_username"))
+	st, err := s.authFromForm(r, s.authSettings(r.Context()))
+	msg := ""
+	if err == nil {
+		msg, err = st.LDAP.Test(r.PostFormValue("ldap_test_username"))
+	}
 	ok := err == nil
 	if err != nil {
 		msg = "LDAP test failed: " + err.Error()
