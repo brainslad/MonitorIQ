@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/brainslad/monitoriq"
 	"github.com/brainslad/monitoriq/internal/auth"
 	"github.com/brainslad/monitoriq/internal/config"
 	"github.com/brainslad/monitoriq/internal/geo"
@@ -46,9 +47,6 @@ const (
 	// partialTTL bounds how long a session may wait for its 2FA code.
 	partialTTL = 10 * time.Minute
 )
-
-// Version is set by main.
-var Version = "dev"
 
 type Server struct {
 	Store *store.Store
@@ -650,7 +648,7 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, code int, 
 			p.Nav = n
 		}
 	}
-	p.Version = Version
+	p.Version = monitoriq.Version()
 	p.Brand = s.branding(r.Context())
 	if p.Flash == "" {
 		if c, err := r.Cookie(flashCookie); err == nil {

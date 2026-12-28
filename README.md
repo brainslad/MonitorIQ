@@ -325,6 +325,7 @@ Summary, daily and hourly figures come from the hourly aggregates, so they reach
 
 - **Display name:** each user can set a display name under **My account**, and administrators can set it under **Users** (also when creating a user). It is shown in the menu and in the dashboard greeting ("Good morning, Jane Doe"). Without one, the greeting uses the first part of the username. A name set in MonitorIQ is kept when LDAP or SSO report another one at sign-in.
 - **Footer:** **Settings → Branding** sets a line shown at the bottom of every page (including the sign-in page and the public status pages), above the *MonitorIQ by Brainslad* credit, which always stays (see NOTICE). Without it, the footer shows only the credit.
+- **Version and build:** once signed in, the footer of every page shows the version number and the build, for example *MonitorIQ 0.5.0 (build 91b15fd) by Brainslad*. The build is the commit the program was compiled from, with `-modified` when the source had changes that were not committed. Both are part of the program itself, so no page, setting, configuration file or database value can change or hide them. Visitors who are not signed in do not see them, because the exact version helps an attacker.
 - **Logo:** the same page takes a logo (PNG, JPEG or GIF up to 5 MB, shrunk automatically to at most 600 × 150 px; SVG or WebP up to 512 KB; optionally a second one for the dark theme, and a square symbol for the compact menu, shown at 38 × 38 px when the menu is collapsed; without it the logo is shrunk to fit), shown at a fixed height whatever its size. An SVG logo must be a plain drawing: files with scripts, event handlers (`onload`…), embedded HTML, a DOCTYPE or links to other files are refused. **Reset to the default logos** brings back the MonitorIQ logo. It replaces the MonitorIQ logo in the menu (centred in the menu column), on the sign-in page (shown a little larger, without the slogan) and on the public status pages. In the menu and on the status pages the slogan *Know before your users do.* stays underneath.
 - **Drill-down:** click a column of *Checks and response time* to see, for that hour (or 6 hours / day), each monitor's checks by result and response time, and the status changes and failed or degraded checks recorded then. The arrows step to the previous and next column.
 - **Sign out:** the red button next to your name at the bottom of the menu.
@@ -348,7 +349,7 @@ monitoriq email test you@example.com           # send a test e-mail with the sav
 monitoriq email digest                         # send the certificate digest now
 monitoriq geoip update                         # download the DB-IP Lite geolocation databases
 monitoriq geoip lookup example.com             # location, network and reverse DNS of a host or IP
-monitoriq version
+monitoriq version                              # version and build, as in the footer
 ```
 
 ## Configuration
@@ -403,8 +404,10 @@ make test
 #   docker exec -i ldap ldapadd -x -H ldap://localhost -D cn=admin,dc=example,dc=org -w adminpw < internal/auth/testdata/seed.ldif
 #   MIQ_LDAP_URL=ldap://127.0.0.1:389 go test ./internal/auth -run LDAP
 make run                 # http://127.0.0.1:8080 — with no users, 'admin' is created and its password is logged
-make dist VERSION=v0.1.0 # builds dist/monitoriq-v0.1.0-linux-{amd64,arm64}.tar.gz
+make dist VERSION=v0.5.0 # builds dist/monitoriq-v0.5.0-linux-{amd64,arm64}.tar.gz
 ```
+
+The version number shown by the program is the one in the `VERSION` file. Update that file before creating a release tag: `make dist` stops when a `v*` version does not match it. Build from a git clone, otherwise the build shows as `unknown`.
 
 Layout:
 

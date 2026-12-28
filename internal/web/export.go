@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brainslad/monitoriq"
 	"github.com/brainslad/monitoriq/internal/export"
 	"github.com/brainslad/monitoriq/internal/store"
 )
@@ -220,7 +221,7 @@ func (s *Server) handleExportDownload(w http.ResponseWriter, r *http.Request) {
 		by = u.Label()
 	}
 	opt := export.Options{
-		From: from, To: to, Loc: time.Local, Monitors: mons, Scope: scope, By: by, Version: Version,
+		From: from, To: to, Loc: time.Local, Monitors: mons, Scope: scope, By: by, Version: monitoriq.Version(),
 		Daily: f.Daily, Hourly: f.Hourly, Checks: f.Checks, Incidents: f.Incidents,
 		MaxCheckRows: maxExportChecks,
 	}
