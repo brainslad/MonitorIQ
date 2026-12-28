@@ -374,7 +374,8 @@ func crossSite(r *http.Request) bool {
 	if v := r.Header.Get("Sec-Fetch-Site"); v != "" {
 		return v == "cross-site" || v == "same-site" // same-site: another host of the domain
 	}
-	if o := r.Header.Get("Origin"); o != "" && o != "null" {
+	if o := r.Header.Get("Origin"); o != "" {
+		// "null" is what a sandboxed frame of any site sends.
 		u, err := url.Parse(o)
 		return err != nil || !strings.EqualFold(u.Host, r.Host)
 	}

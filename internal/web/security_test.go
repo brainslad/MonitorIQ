@@ -43,7 +43,7 @@ func TestCrossSite(t *testing.T) {
 		{"cross-site", "", true},
 		{"", "https://uptime.example", false},
 		{"", "https://evil.example", true},
-		{"", "null", false},
+		{"", "null", true},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest(http.MethodPost, "https://uptime.example/login", nil)
