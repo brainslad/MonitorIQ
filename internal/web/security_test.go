@@ -154,3 +154,35 @@ func TestDrillTimeRange(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitForms(t *testing.T) {
+	h := limitForms(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			w.WriteHeader(http.StatusTeapot)
+		}
+	}))
+	for _, c := range []struct {
+		path    string
+		size    int
+		chunked bool
+		want    int
+	}{
+		{"/login", 1000, false, 200},
+		{"/login", maxLoginBody + 1, false, http.StatusRequestEntityTooLarge},
+		{"/login", maxLoginBody + 1, true, http.StatusTeapot}, // size not announced: cut while reading
+		{"/admin/monitors/move", maxLoginBody + 1, false, 200},
+		{"/admin/monitors/move", maxFormBody + 1, false, http.StatusRequestEntityTooLarge},
+		{"/admin/branding", maxFormBody + 1, false, 200}, // has its own limit
+	} {
+		r := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader("a="+strings.Repeat("x", c.size-2)))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if c.chunked {
+			r.ContentLength = -1
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != c.want {
+			t.Errorf("%s, %d bytes: %d, want %d", c.path, c.size, rec.Code, c.want)
+		}
+	}
+}
