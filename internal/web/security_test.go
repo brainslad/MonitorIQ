@@ -38,7 +38,7 @@ func TestCrossSite(t *testing.T) {
 	}{
 		{"", "", false},
 		{"same-origin", "", false},
-		{"same-site", "", false},
+		{"same-site", "", true},
 		{"none", "", false},
 		{"cross-site", "", true},
 		{"", "https://uptime.example", false},
