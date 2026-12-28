@@ -477,7 +477,8 @@ func (s *Server) clientIP(r *http.Request) string {
 type loginLimiter struct {
 	mu       sync.Mutex
 	failures map[string][]failure
-	running  map[string]int // checks in progress, by key
+	running  map[string]int       // checks in progress, by key
+	known    map[string]time.Time // address and username that signed in, and when
 	swept    time.Time
 }
 
@@ -487,13 +488,51 @@ type failure struct {
 }
 
 func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{failures: map[string][]failure{}, running: map[string]int{}}
+	return &loginLimiter{failures: map[string][]failure{}, running: map[string]int{}, known: map[string]time.Time{}}
 }
 
 const (
 	loginWindow   = 15 * time.Minute
 	loginMaxFails = 10
+	// nameMaxFails is the limit for one username from all addresses together.
+	// It is higher, as anybody can use it up to keep the owner out; addresses
+	// where the owner signed in lately are not subject to it.
+	nameMaxFails  = 50
+	knownFor      = 30 * 24 * time.Hour
+	nameKeyPrefix = "name:"
 )
+
+func maxFails(key string) int {
+	if strings.HasPrefix(key, nameKeyPrefix) {
+		return nameMaxFails
+	}
+	return loginMaxFails
+}
+
+func nameKey(who string) string { return nameKeyPrefix + limiterName(who) }
+
+// loginKeys are the keys that a password sign-in counts against.
+func (l *loginLimiter) loginKeys(ip, who string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if at, ok := l.known[ip+" "+limiterName(who)]; ok && time.Since(at) < knownFor {
+		return []string{ip}
+	}
+	return []string{ip, nameKey(who)}
+}
+
+// remember notes that a user signed in from an address.
+func (l *loginLimiter) remember(ip, who string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	for k, at := range l.known {
+		if now.Sub(at) >= knownFor {
+			delete(l.known, k)
+		}
+	}
+	l.known[ip+" "+limiterName(who)] = now
+}
 
 // begin asks to check a password or code. It returns false when any of the
 // keys is blocked; otherwise done must be called when the check is over and
@@ -504,7 +543,7 @@ func (l *loginLimiter) begin(keys ...string) (done func(), ok bool) {
 	defer l.mu.Unlock()
 	now := time.Now()
 	for _, k := range keys {
-		if l.recent(k, now)+l.running[k] >= loginMaxFails {
+		if l.recent(k, now)+l.running[k] >= maxFails(k) {
 			return nil, false
 		}
 	}
