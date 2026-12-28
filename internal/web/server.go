@@ -372,7 +372,7 @@ func noListing(next http.Handler) http.Handler {
 // (Sec-Fetch-Site, or an Origin whose host is not the request host).
 func crossSite(r *http.Request) bool {
 	if v := r.Header.Get("Sec-Fetch-Site"); v != "" {
-		return v == "cross-site"
+		return v == "cross-site" || v == "same-site" // same-site: another host of the domain
 	}
 	if o := r.Header.Get("Origin"); o != "" && o != "null" {
 		u, err := url.Parse(o)
