@@ -148,13 +148,11 @@ obtain_binary() {
   fi
   go_ok || die "Go >= 1.${GO_MIN_MINOR} is required. Install it from https://go.dev/dl/ or use a release package with a binary."
   info "Building MonitorIQ from source ($(go env GOVERSION))"
-  local ver
-  ver="$(git -C "$SCRIPT_DIR" describe --tags --always --dirty 2>/dev/null || cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo dev)"
   mkdir -p "$SCRIPT_DIR/bin"
-  (cd "$SCRIPT_DIR" && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "$SCRIPT_DIR/bin/monitoriq.new" ./cmd/monitoriq)
+  (cd "$SCRIPT_DIR" && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath -ldflags "-s -w" -o "$SCRIPT_DIR/bin/monitoriq.new" ./cmd/monitoriq)
   mv -f "$SCRIPT_DIR/bin/monitoriq.new" "$SCRIPT_DIR/bin/monitoriq"
   BIN_SRC="$SCRIPT_DIR/bin/monitoriq"
-  ok "Built: $BIN_SRC ($ver)"
+  ok "Built: $BIN_SRC ($("$BIN_SRC" version))"
 }
 
 # ---------------------------------------------------------------- main

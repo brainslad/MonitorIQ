@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/brainslad/monitoriq"
 	"github.com/brainslad/monitoriq/internal/auth"
 	"github.com/brainslad/monitoriq/internal/checks"
 	"github.com/brainslad/monitoriq/internal/config"
@@ -31,8 +32,6 @@ import (
 	"github.com/brainslad/monitoriq/internal/store"
 	"github.com/brainslad/monitoriq/internal/web"
 )
-
-var version = "dev"
 
 const defaultEnvFile = "/etc/monitoriq/monitoriq.env"
 
@@ -53,11 +52,11 @@ Usage:
   monitoriq email digest                  send the certificate digest now
   monitoriq geoip update                  download the free DB-IP Lite geolocation databases
   monitoriq geoip lookup <ip|host>        show what the databases know about an address
-  monitoriq version                       print the version
+  monitoriq version                       print the version and build
 
 Global options:
   --env <file>   configuration file (default: %s)
-`, version, defaultEnvFile)
+`, monitoriq.Version(), defaultEnvFile)
 }
 
 func main() {
@@ -76,7 +75,6 @@ func main() {
 	if err := config.LoadEnvFile(envFile); err != nil {
 		fatal("cannot read %s: %v", envFile, err)
 	}
-	web.Version = version
 
 	switch args[0] {
 	case "serve":
@@ -99,7 +97,7 @@ func main() {
 	case "geoip":
 		geoipCmd(args[1:])
 	case "version", "--version", "-v":
-		fmt.Println(version)
+		fmt.Println(monitoriq.Version())
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -190,7 +188,7 @@ func serve() {
 	go func() { mailer.Run(ctx); close(mailDone) }()
 
 	go func() {
-		log.Info("MonitorIQ listening", "address", cfg.Listen, "version", version, "author", "Brainslad (https://github.com/brainslad/MonitorIQ)")
+		log.Info("MonitorIQ listening", "address", cfg.Listen, "version", monitoriq.Version(), "author", "Brainslad (https://github.com/brainslad/MonitorIQ)")
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("HTTP server", "err", err)
 			stop()
