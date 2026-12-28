@@ -207,7 +207,7 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /admin/geo/update", s.handleGeoUpdate)
 	admin("POST /admin/geo/lookup", s.handleGeoLookup)
 
-	return s.securityHeaders(s.logRequests(mux))
+	return s.securityHeaders(s.logRequests(limitForms(mux)))
 }
 
 // ---------------------------------------------------------------- middleware
@@ -307,6 +307,32 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		if !strings.HasPrefix(r.URL.Path, "/status/") {
 			h.Set("X-Frame-Options", "SAMEORIGIN")
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const (
+	maxLoginBody = 64 << 10
+	maxFormBody  = 1 << 20
+)
+
+// limitForms bounds the size of what is sent to the server, more tightly
+// where no session is needed. Logo uploads have their own limit (limitBody).
+func limitForms(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body == nil || r.Body == http.NoBody || strings.HasPrefix(r.URL.Path, "/admin/branding") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		limit := int64(maxFormBody)
+		if strings.HasPrefix(r.URL.Path, "/login") {
+			limit = maxLoginBody
+		}
+		if r.ContentLength > limit {
+			http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }
